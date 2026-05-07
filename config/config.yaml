@@ -1,0 +1,104 @@
+app:
+  debug: false
+  host: 0.0.0.0
+  name: multimodal-video-qa-system
+  port: 8000
+  version: 1.0.0
+cache:
+  enable: true
+  max_size_mb: 1024
+  target_hit_rate: 0.3
+  ttl_seconds: 3600
+celery:
+  accept_content:
+  - json
+  broker_url: ${CELERY_BROKER_URL:-redis://localhost:6379/0}
+  enable_utc: true
+  result_backend: ${CELERY_RESULT_BACKEND:-redis://localhost:6379/0}
+  result_serializer: json
+  task_serializer: json
+  timezone: Asia/Shanghai
+database:
+  host: ${DB_HOST:-localhost}
+  max_overflow: 20
+  name: ${DB_NAME:-video_qa_db}
+  password: ${DB_PASSWORD:-postgres}
+  pool_size: 10
+  port: ${DB_PORT:-5432}
+  user: ${DB_USER:-postgres}
+feature_fusion:
+  default_weights:
+    audio: 0.3
+    text: 0.2
+    visual: 0.5
+  fusion_dim: 1024
+  time_window_seconds: 2.0
+models:
+  clip:
+    device: cpu
+    embedding_dim: 512
+    model_name: openai/clip-vit-base-patch32
+  llm:
+    model_name: gemini-pro-vision
+    provider: gemini
+  sentence_bert:
+    device: cpu
+    embedding_dim: 384
+    model_name: sentence-transformers/all-MiniLM-L6-v2
+  whisper:
+    device: cpu
+    model_name: openai/whisper-base
+monitoring:
+  enable_audit_log: true
+  enable_prometheus: true
+  log_file: ./logs/app.log
+  log_level: INFO
+  prometheus_port: 9090
+performance:
+  enable_gpu: true
+  gpu_memory_fraction: 0.8
+  max_concurrent_qa: 100
+  max_concurrent_videos: 10
+  vector_search_qps_limit: 1000
+qa:
+  answer_timeout_seconds: 30
+  confidence_threshold: 0.3
+  max_question_length: 500
+  min_question_length: 10
+  segment_context_seconds: 2
+  top_k_segments: 5
+redis:
+  cache_ttl_seconds: 3600
+  db: 0
+  host: ${REDIS_HOST:-localhost}
+  password: ${REDIS_PASSWORD:-}
+  port: 6379
+security:
+  access_token_expire_minutes: 30
+  algorithm: HS256
+  allowed_origins:
+  - http://localhost:3000
+  - http://localhost:8000
+  - http://127.0.0.1:8000
+  enable_cors: true
+  secret_key: ${SECRET_KEY}
+vector_db:
+  index_type: IVF
+  metric_type: cosine
+  nlist: 100
+  nprobe: 10
+  storage_path: ./data/vector_db
+  type: faiss
+video:
+  frame_extraction_fps: 1
+  max_file_size_gb: 2
+  max_frames_per_video: 1000
+  storage_dir: ./data/videos
+  supported_formats:
+  - mp4
+  - avi
+  - mov
+  - mkv
+  - ts
+  - m2ts
+  temp_dir: ./data/temp

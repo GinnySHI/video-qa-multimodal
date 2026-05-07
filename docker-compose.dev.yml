@@ -1,0 +1,153 @@
+version: '3.8'
+
+# 开发/测试用精简版 - 只包含必要服务
+# 使用方式: docker-compose -f docker-compose.dev.yml up -d
+
+services:
+  # PostgreSQL数据库
+  postgres:
+    image: postgres:14-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: video_qa_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - video-qa-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis缓存
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - video-qa-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # FastAPI应用
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./src:/app/src
+      - ./data:/app/data
+      - ./config:/app/config
+      - ./logs:/app/logs
+      - model_cache:/home/appuser/.cache
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: video_qa_db
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ""
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+      LLM_SERVICE_TYPE: glm
+      LLM_MODEL_NAME: glm-4v-flash
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GLM_API_KEY: ${GLM_API_KEY:-}
+      LLM_API_KEY: ${GLM_API_KEY:-}
+      APP_DEBUG: "false"
+      MODEL_DEVICE: cpu
+      JWT_SECRET_KEY: dev-secret-key-change-in-production
+      SECRET_KEY: dev-secret-key-change-in-production
+      TRANSFORMERS_OFFLINE: "1"
+      HF_HUB_OFFLINE: "1"
+      HTTP_PROXY: "http://host.docker.internal:7897"
+      HTTPS_PROXY: "http://host.docker.internal:7897"
+      NO_PROXY: "localhost,127.0.0.1,postgres,redis"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - video-qa-network
+    restart: unless-stopped
+    # ↓↓↓ 新增 GPU 配置 ↓↓↓
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    # ↑↑↑ 新增 GPU 配置 ↑↑↑
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # Celery Worker (异步视频处理)
+  celery-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: celery -A src.celery_app worker -Q celery,video_processing,feature_extraction --loglevel=info --pool=solo
+    volumes:
+      - ./src:/app/src
+      - ./data:/app/data
+      - ./config:/app/config
+      - ./logs:/app/logs
+      - model_cache:/home/appuser/.cache
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: video_qa_db
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ""
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+      MODEL_DEVICE: cpu
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GLM_API_KEY: ${GLM_API_KEY:-}
+      LLM_API_KEY: ${GLM_API_KEY:-}
+      LLM_SERVICE_TYPE: glm
+      SECRET_KEY: dev-secret-key-change-in-production
+      TRANSFORMERS_OFFLINE: "0"
+      HF_HUB_OFFLINE: "0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - video-qa-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  model_cache:
+
+networks:
+  video-qa-network:
+    driver: bridge

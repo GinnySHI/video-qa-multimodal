@@ -1,0 +1,76 @@
+# ============================================
+# GPU-enabled Dockerfile for production deployment
+# ============================================
+FROM nvidia/cuda:11.8.0-cudnn8-runtime-ubuntu22.04 as builder
+
+# 安装Python和构建依赖
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.10 \
+    python3.10-venv \
+    python3-pip \
+    gcc \
+    g++ \
+    make \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# 创建虚拟环境并安装依赖
+COPY requirements.txt .
+RUN python3.10 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+# 安装GPU版本的PyTorch和FAISS
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118 && \
+    pip install --no-cache-dir faiss-gpu && \
+    pip install --no-cache-dir -r requirements.txt
+
+# ============================================
+# Runtime stage
+# ============================================
+FROM nvidia/cuda:11.8.0-cudnn8-runtime-ubuntu22.04 as runtime
+
+# 安装运行时依赖
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.10 \
+    ffmpeg \
+    libsm6 \
+    libxext6 \
+    libxrender-dev \
+    libgomp1 \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# 从builder复制虚拟环境
+COPY --from=builder /opt/venv /opt/venv
+
+# 设置环境变量
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/app \
+    CUDA_VISIBLE_DEVICES=0
+
+# 创建非root用户
+RUN groupadd -r appuser && useradd -r -g appuser appuser
+
+# 创建数据目录
+RUN mkdir -p data/videos data/temp data/vector_db logs && \
+    chown -R appuser:appuser /app
+
+# 复制应用代码
+COPY --chown=appuser:appuser . .
+
+# 切换到非root用户
+USER appuser
+
+# 健康检查
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+EXPOSE 8000
+
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]

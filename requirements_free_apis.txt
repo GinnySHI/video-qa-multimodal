@@ -1,0 +1,24 @@
+# 免费API依赖包
+# 运行: pip install -r requirements_free_apis.txt
+
+# Google Gemini API (推荐免费选项)
+google-generativeai>=0.3.0
+
+# Hugging Face Transformers (免费本地模型)
+transformers>=4.30.0
+torch>=2.0.0
+torchvision>=0.15.0
+accelerate>=0.20.0
+
+# Ollama Python客户端 (本地免费)
+ollama>=0.1.0
+
+# 图像处理
+Pillow>=9.0.0
+
+# HTTP请求
+requests>=2.28.0
+
+# 可选：更多多模态模型支持
+# sentence-transformers>=2.2.0
+# datasets>=2.10.0

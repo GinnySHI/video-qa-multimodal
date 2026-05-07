@@ -1,0 +1,184 @@
+# ============================================
+# GPU-enabled Kubernetes部署配置
+# 支持动态GPU资源调整 (需求 20.3)
+# ============================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: celery-worker-gpu
+  namespace: video-qa-system
+  labels:
+    app: celery-worker-gpu
+    component: task-queue
+    gpu: "true"
+spec:
+  replicas: 1  # GPU worker初始副本数
+  selector:
+    matchLabels:
+      app: celery-worker-gpu
+  template:
+    metadata:
+      labels:
+        app: celery-worker-gpu
+        component: task-queue
+        gpu: "true"
+    spec:
+      # 节点选择器 - 选择有GPU的节点
+      nodeSelector:
+        accelerator: nvidia-gpu
+      
+      # 容忍度 - 允许调度到GPU节点
+      tolerations:
+      - key: nvidia.com/gpu
+        operator: Exists
+        effect: NoSchedule
+      
+      containers:
+      - name: celery-worker-gpu
+        image: video-qa-system-gpu:latest
+        command: ["celery", "-A", "src.celery_app", "worker", "--loglevel=info", "--concurrency=2", "--queue=gpu"]
+        env:
+        - name: DB_HOST
+          value: "postgres-service"
+        - name: REDIS_HOST
+          value: "redis-service"
+        - name: MODEL_DEVICE
+          value: "cuda"
+        - name: CUDA_VISIBLE_DEVICES
+          value: "0"
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: app-secrets
+              key: DB_PASSWORD
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: app-secrets
+              key: REDIS_PASSWORD
+        - name: LLM_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: app-secrets
+              key: LLM_API_KEY
+        resources:
+          requests:
+            memory: "4Gi"
+            cpu: "2000m"
+            nvidia.com/gpu: 1  # 请求1个GPU
+          limits:
+            memory: "8Gi"
+            cpu: "4000m"
+            nvidia.com/gpu: 1  # 限制1个GPU
+        volumeMounts:
+        - name: video-storage
+          mountPath: /app/data
+        - name: shm
+          mountPath: /dev/shm
+      
+      volumes:
+      - name: video-storage
+        persistentVolumeClaim:
+          claimName: video-storage-pvc
+      - name: shm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 2Gi
+
+---
+# HPA for GPU Workers - 基于自定义指标
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: celery-worker-gpu-hpa
+  namespace: video-qa-system
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: celery-worker-gpu
+  minReplicas: 1
+  maxReplicas: 4  # 根据可用GPU数量调整
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Pods
+    pods:
+      metric:
+        name: gpu_utilization
+      target:
+        type: AverageValue
+        averageValue: "70"
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+      - type: Pods
+        value: 1
+        periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+      - type: Pods
+        value: 1
+        periodSeconds: 120
+
+---
+# PodDisruptionBudget - 确保最小可用副本
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: fastapi-pdb
+  namespace: video-qa-system
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: fastapi
+
+---
+# NetworkPolicy - 网络隔离
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: app-network-policy
+  namespace: video-qa-system
+spec:
+  podSelector:
+    matchLabels:
+      app: fastapi
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: nginx
+    ports:
+    - protocol: TCP
+      port: 8000
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: postgres
+    ports:
+    - protocol: TCP
+      port: 5432
+  - to:
+    - podSelector:
+        matchLabels:
+          app: redis
+    ports:
+    - protocol: TCP
+      port: 6379
+  - to:
+    - namespaceSelector: {}
+    ports:
+    - protocol: TCP
+      port: 443  # HTTPS for external APIs
