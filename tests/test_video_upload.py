@@ -14,6 +14,7 @@
 import io
 import pytest
 from uuid import UUID
+from unittest.mock import Mock, patch
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -48,7 +49,11 @@ client = TestClient(app)
 def setup_database():
     """每个测试前创建表，测试后清理"""
     Base.metadata.create_all(bind=engine)
-    yield
+    with patch(
+        "src.tasks.video_tasks.process_video_task.delay",
+        return_value=Mock(id="test-task-id"),
+    ):
+        yield
     Base.metadata.drop_all(bind=engine)
 
 
@@ -98,10 +103,10 @@ class TestVideoUploadSuccess:
         assert data["filename"] == "test_video.mp4"
         
         # 验证状态为UPLOADING
-        assert data["status"] == VideoStatus.UPLOADING.value
+        assert data["status"] == VideoStatus.PROCESSING.value
         
         # 验证消息
-        assert "成功" in data["message"]
+        assert "success" in data["message"].lower()
     
     def test_upload_avi_video(self):
         """测试上传AVI格式视频 - 需求 1.1"""
@@ -112,7 +117,7 @@ class TestVideoUploadSuccess:
         assert response.status_code == 201
         data = response.json()
         assert data["filename"] == "test_video.avi"
-        assert data["status"] == VideoStatus.UPLOADING.value
+        assert data["status"] == VideoStatus.PROCESSING.value
     
     def test_upload_mov_video(self):
         """测试上传MOV格式视频 - 需求 1.1"""
@@ -123,7 +128,7 @@ class TestVideoUploadSuccess:
         assert response.status_code == 201
         data = response.json()
         assert data["filename"] == "test_video.mov"
-        assert data["status"] == VideoStatus.UPLOADING.value
+        assert data["status"] == VideoStatus.PROCESSING.value
     
     def test_upload_mkv_video(self):
         """测试上传MKV格式视频 - 需求 1.1"""
@@ -134,7 +139,7 @@ class TestVideoUploadSuccess:
         assert response.status_code == 201
         data = response.json()
         assert data["filename"] == "test_video.mkv"
-        assert data["status"] == VideoStatus.UPLOADING.value
+        assert data["status"] == VideoStatus.PROCESSING.value
     
     def test_upload_large_video_within_limit(self):
         """测试上传接近限制大小的视频（1.9GB） - 需求 1.2"""
@@ -145,7 +150,7 @@ class TestVideoUploadSuccess:
         
         assert response.status_code == 201
         data = response.json()
-        assert data["status"] == VideoStatus.UPLOADING.value
+        assert data["status"] == VideoStatus.PROCESSING.value
     
     def test_unique_video_ids(self):
         """测试多次上传生成不同的视频ID - 需求 1.4"""
@@ -179,8 +184,7 @@ class TestVideoUploadValidationErrors:
         assert "detail" in data
         detail = data["detail"]
         assert detail["error"] == "UNSUPPORTED_FORMAT"
-        assert "不支持的视频格式" in detail["message"]
-        assert "MP4" in detail["message"] or "AVI" in detail["message"]
+        assert "unsupported" in detail["message"].lower()
     
     def test_upload_file_too_large(self):
         """测试上传超过大小限制的文件 - 需求 1.2"""
@@ -197,7 +201,7 @@ class TestVideoUploadValidationErrors:
         assert "detail" in data
         detail = data["detail"]
         assert detail["error"] == "FILE_TOO_LARGE"
-        assert "超过" in detail["message"] or "2GB" in detail["message"]
+        assert "too large" in detail["message"].lower()
     
     def test_upload_invalid_mime_type(self):
         """测试MIME类型与扩展名不匹配 - 需求 16.1"""
@@ -251,7 +255,7 @@ class TestVideoStatusQuery:
         # 验证返回的字段
         assert data["video_id"] == video_id
         assert data["filename"] == "test_video.mp4"
-        assert data["status"] == VideoStatus.UPLOADING.value
+        assert data["status"] == VideoStatus.PROCESSING.value
         assert "upload_time" in data
         assert "updated_at" in data
     
@@ -332,4 +336,4 @@ class TestEdgeCases:
         # 应该成功（扩展名不区分大小写）
         assert response.status_code == 201
         data = response.json()
-        assert data["status"] == VideoStatus.UPLOADING.value
+        assert data["status"] == VideoStatus.PROCESSING.value

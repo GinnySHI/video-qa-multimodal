@@ -4,6 +4,7 @@
 
 import pytest
 import numpy as np
+import torch
 from uuid import uuid4, UUID
 from unittest.mock import Mock, MagicMock, patch
 
@@ -11,6 +12,22 @@ from src.qa_module.qa_processor import QuestionAnsweringModule
 from src.models.question import Answer, VideoSegment
 from src.vector_db.database import SearchResult, VectorDatabase
 from src.database.models import VideoStatus
+
+
+@pytest.fixture(autouse=True)
+def mock_clip_question_encoder():
+    """Keep QA unit tests model-free while exercising the current CLIP path."""
+    model = MagicMock()
+    model.to.return_value = model
+    model.get_text_features.return_value = torch.ones((1, 512), dtype=torch.float32)
+    processor = MagicMock()
+    processor.return_value = {"input_ids": torch.ones((1, 4), dtype=torch.long)}
+    with patch(
+        "src.qa_module.qa_processor.CLIPModel.from_pretrained", return_value=model
+    ), patch(
+        "src.qa_module.qa_processor.CLIPProcessor.from_pretrained", return_value=processor
+    ):
+        yield model, processor
 
 
 class TestQuestionValidation:
@@ -112,35 +129,27 @@ class TestQuestionEncoding:
     """测试问题编码 (任务 8.1)"""
 
     @pytest.fixture
-    def qa_module(self):
+    def qa_module(self, mock_clip_question_encoder):
         """创建QA模块实例"""
         mock_vector_db = Mock(spec=VectorDatabase)
-        with patch("src.qa_module.qa_processor.SentenceTransformer"):
-            qa_module = QuestionAnsweringModule(vector_db=mock_vector_db)
-            # Mock编码器
-            qa_module.sbert_model = Mock()
-            return qa_module
+        return QuestionAnsweringModule(vector_db=mock_vector_db)
 
     def test_encode_question_dimension(self, qa_module):
-        """测试问题向量维度（768维）"""
+        """测试问题向量维度（CLIP 512维）"""
         question = "视频中的主角在做什么？"
-
-        # Mock返回768维向量
-        mock_embedding = np.random.randn(768).astype(np.float32)
-        qa_module.sbert_model.encode.return_value = mock_embedding
 
         embedding = qa_module.encode_question(question)
 
-        assert len(embedding) == 768
-        qa_module.sbert_model.encode.assert_called_once()
+        assert len(embedding) == 512
+        qa_module.clip_model.get_text_features.assert_called_once()
 
     def test_encode_question_normalization(self, qa_module):
         """测试问题向量L2归一化"""
         question = "视频中的主角在做什么？"
 
         # Mock返回未归一化的向量
-        mock_embedding = np.array([3.0, 4.0] + [0.0] * 766, dtype=np.float32)
-        qa_module.sbert_model.encode.return_value = mock_embedding
+        mock_embedding = torch.tensor([[3.0, 4.0] + [0.0] * 510], dtype=torch.float32)
+        qa_module.clip_model.get_text_features.return_value = mock_embedding
 
         embedding = qa_module.encode_question(question)
 
@@ -153,8 +162,8 @@ class TestQuestionEncoding:
         question = "视频中的主角在做什么？"
 
         # Mock返回固定向量
-        mock_embedding = np.random.randn(768).astype(np.float32)
-        qa_module.sbert_model.encode.return_value = mock_embedding
+        mock_embedding = torch.randn((1, 512), dtype=torch.float32)
+        qa_module.clip_model.get_text_features.return_value = mock_embedding
 
         embedding1 = qa_module.encode_question(question)
         embedding2 = qa_module.encode_question(question)
@@ -170,8 +179,7 @@ class TestRelevantSegmentRetrieval:
     def qa_module(self):
         """创建QA模块实例"""
         mock_vector_db = Mock(spec=VectorDatabase)
-        with patch("src.qa_module.qa_processor.SentenceTransformer"):
-            return QuestionAnsweringModule(vector_db=mock_vector_db)
+        return QuestionAnsweringModule(vector_db=mock_vector_db)
 
     @pytest.fixture
     def mock_db_session(self):
@@ -375,8 +383,7 @@ class TestPromptConstruction:
     def qa_module(self):
         """创建QA模块实例"""
         mock_vector_db = Mock(spec=VectorDatabase)
-        with patch("src.qa_module.qa_processor.SentenceTransformer"):
-            return QuestionAnsweringModule(vector_db=mock_vector_db)
+        return QuestionAnsweringModule(vector_db=mock_vector_db)
 
     def test_construct_prompt_chinese(self, qa_module):
         """测试中文提示词构建"""
@@ -413,7 +420,7 @@ class TestPromptConstruction:
 
         prompt = qa_module.construct_prompt(question, segments, language="en")
 
-        assert "Question:" in prompt
+        assert "User question:" in prompt
         assert question in prompt
         assert "Segment" in prompt
         assert "running in the park" in prompt
@@ -460,7 +467,7 @@ class TestPromptConstruction:
 
         prompt = qa_module.construct_prompt(question, segments, language="zh")
 
-        assert "无字幕文本" in prompt or "No transcript" in prompt
+        assert "暂无语音字幕识别结果" in prompt or "No transcript" in prompt
 
     def test_construct_prompt_length_limit(self, qa_module):
         """测试提示词长度限制"""
@@ -491,8 +498,7 @@ class TestAnswerGeneration:
     def qa_module(self):
         """创建QA模块实例"""
         mock_vector_db = Mock(spec=VectorDatabase)
-        with patch("src.qa_module.qa_processor.SentenceTransformer"):
-            return QuestionAnsweringModule(vector_db=mock_vector_db)
+        return QuestionAnsweringModule(vector_db=mock_vector_db)
 
     def test_generate_answer_with_segments(self, qa_module):
         """测试有相关片段时生成答案"""
@@ -591,10 +597,7 @@ class TestAnswerQuestionIntegration:
     def qa_module(self):
         """创建QA模块实例"""
         mock_vector_db = Mock(spec=VectorDatabase)
-        with patch("src.qa_module.qa_processor.SentenceTransformer"):
-            qa_module = QuestionAnsweringModule(vector_db=mock_vector_db)
-            qa_module.sbert_model = Mock()
-            return qa_module
+        return QuestionAnsweringModule(vector_db=mock_vector_db)
 
     @pytest.fixture
     def mock_db_session(self):
@@ -614,10 +617,6 @@ class TestAnswerQuestionIntegration:
         """测试成功的问答流程"""
         question = "视频中的主角在做什么？"
         video_id = mock_video.id
-
-        # Mock编码器
-        mock_embedding = np.random.randn(768).astype(np.float32)
-        qa_module.sbert_model.encode.return_value = mock_embedding
 
         # Mock向量数据库
         mock_results = [

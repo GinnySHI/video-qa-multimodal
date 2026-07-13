@@ -239,7 +239,7 @@ async def ask_question(
             question_text = request.question
             if request.conversation_history:
                 history_lines = []
-                for turn in request.conversation_history[-3:]:  # 最多保留最近 3 轮
+                for turn in request.conversation_history[-5:]:  # 最多保留最近 5 轮
                     history_lines.append(f"用户: {turn.question}")
                     history_lines.append(f"助手: {turn.answer}")
                 history_ctx = "\n".join(history_lines)
@@ -673,7 +673,7 @@ async def ask_question_stream(request: QuestionRequest, db: Session = Depends(ge
             question_text = request.question
             if request.conversation_history:
                 history_lines = []
-                for turn in request.conversation_history[-3:]:
+                for turn in request.conversation_history[-5:]:
                     history_lines.append(f"用户: {turn.question}")
                     history_lines.append(f"助手: {turn.answer}")
                 history_ctx = "\n".join(history_lines)

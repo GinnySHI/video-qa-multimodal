@@ -321,8 +321,9 @@ class TestHealthCheckEndpoint:
             mock_qa_module = Mock()
             mock_qa_module.vector_db.get_stats.return_value = {
                 "total_vectors": 1000,
-                "dimension": 768,
+                "dimension": 512,
             }
+            mock_qa_module.get_cache_metrics.return_value = {"cache_enabled": False}
             mock_get_qa.return_value = mock_qa_module
 
             response = client.get("/api/qa/health")

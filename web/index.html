@@ -1255,7 +1255,7 @@ async function askQuestionNormal(q, btn) {
   const typId = addTyping();
   const t0 = Date.now();
   try {
-    const history = S.recentQA.slice(-3).map(t => ({ question: t.q, answer: t.a }));
+    const history = S.recentQA.slice(-5).map(t => ({ question: t.q, answer: t.a }));
     const headers = { 'Content-Type': 'application/json' };
     if (S.authToken) headers['Authorization'] = 'Bearer ' + S.authToken;
     const r = await fetch(S.apiBase + '/api/qa/ask', {
@@ -1301,7 +1301,7 @@ async function askQuestionStream(q, btn) {
   let metaData = null;
   let fullText = '';
   try {
-    const history = S.recentQA.slice(-3).map(t => ({ question: t.q, answer: t.a }));
+    const history = S.recentQA.slice(-5).map(t => ({ question: t.q, answer: t.a }));
     const headers = { 'Content-Type': 'application/json' };
     if (S.authToken) headers['Authorization'] = 'Bearer ' + S.authToken;
     const r = await fetch(S.apiBase + '/api/qa/ask/stream', {

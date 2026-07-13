@@ -11,17 +11,33 @@ This test verifies the complete QA pipeline:
 
 import pytest
 import numpy as np
+import torch
 from unittest.mock import Mock, patch, MagicMock
 from uuid import uuid4
 from datetime import datetime
 
 from src.qa_module.qa_processor import QuestionAnsweringModule
 from src.models.question import Question, Answer, VideoSegment
-from src.models.feature import FeatureVector
+from src.models.feature import FeatureVector, Modality
 from src.vector_db.database import VectorDatabase, SearchResult
-from src.llm_service.service import MultimodalLLMService
+from src.llm_service.service import LLMResponse, MultimodalLLMService
 from src.database.models import Video, VideoStatus
 from unittest.mock import MagicMock
+
+
+@pytest.fixture(autouse=True)
+def mock_clip_question_encoder():
+    model = MagicMock()
+    model.to.return_value = model
+    model.get_text_features.return_value = torch.ones((1, 512), dtype=torch.float32)
+    processor = MagicMock()
+    processor.return_value = {"input_ids": torch.ones((1, 4), dtype=torch.long)}
+    with patch(
+        "src.qa_module.qa_processor.CLIPModel.from_pretrained", return_value=model
+    ), patch(
+        "src.qa_module.qa_processor.CLIPProcessor.from_pretrained", return_value=processor
+    ):
+        yield
 
 
 class TestEndToEndQAFlow:
@@ -44,8 +60,8 @@ class TestEndToEndQAFlow:
                 feature = FeatureVector(
                     video_id=video_id if video_id else uuid4(),
                     timestamp=float(10 + i * 5),  # 10s, 15s, 20s, 25s, 30s
-                    embedding=np.random.randn(768).astype(np.float32).tolist(),
-                    modality='multimodal'
+                    embedding=np.random.randn(512).astype(np.float32).tolist(),
+                    modality=Modality.MULTIMODAL,
                 )
                 result = SearchResult(
                     video_id=video_id if video_id else uuid4(),
@@ -65,12 +81,12 @@ class TestEndToEndQAFlow:
         service = Mock(spec=MultimodalLLMService)
         
         def mock_generate(prompt, images=None, context=None):
-            return {
-                'answer': 'The person in the video is demonstrating a cooking technique.',
-                'confidence': 0.87,
-                'tokens': 150,
-                'processing_time': 2.3
-            }
+            return LLMResponse(
+                answer="The person in the video is demonstrating a cooking technique.",
+                confidence=0.87,
+                tokens=150,
+                processing_time=2.3,
+            )
         
         service.generate_answer.side_effect = mock_generate
         return service
@@ -134,8 +150,7 @@ class TestEndToEndQAFlow:
         
         # Verify embedding properties
         assert isinstance(embedding, list)
-        # The model returns 384 dimensions (paraphrase-multilingual-MiniLM-L12-v2)
-        assert len(embedding) in [384, 768], f"Expected 384 or 768 dimensions, got {len(embedding)}"
+        assert len(embedding) == 512, f"Expected CLIP 512 dimensions, got {len(embedding)}"
         
         # Convert to numpy for norm check
         embedding_array = np.array(embedding, dtype=np.float32)
@@ -146,7 +161,7 @@ class TestEndToEndQAFlow:
     
     def test_retrieval_step(self, qa_processor, video_id, mock_db_session):
         """Test segment retrieval returns relevant results"""
-        question_embedding = np.random.randn(768).astype(np.float32)
+        question_embedding = np.random.randn(512).astype(np.float32)
         question_embedding = question_embedding / np.linalg.norm(question_embedding)
         
         segments = qa_processor.retrieve_relevant_segments(
@@ -212,6 +227,7 @@ class TestEndToEndQAFlow:
     def test_qa_flow_with_no_relevant_segments(self, qa_processor, video_id, mock_db_session):
         """Test QA when no relevant segments are found"""
         # Mock empty search results
+        qa_processor.vector_db.search_similar.side_effect = None
         qa_processor.vector_db.search_similar.return_value = []
         
         question = "What is the meaning of life?"
@@ -219,7 +235,8 @@ class TestEndToEndQAFlow:
         
         # Should return low confidence answer
         assert answer.confidence == 0.0
-        assert "未找到相关内容" in answer.text or "no relevant content" in answer.text.lower()
+        assert answer.relevant_segments == []
+        assert "No relevant segments" in answer.reasoning
         assert len(answer.relevant_segments) == 0
     
     def test_confidence_score_validation(self, qa_processor, video_id, mock_db_session):
@@ -348,8 +365,8 @@ class TestQAFlowPerformance:
             feature = FeatureVector(
                 video_id=video_id or uuid4(),
                 timestamp=10.0,
-                embedding=np.random.randn(768).astype(np.float32).tolist(),
-                modality='multimodal'
+                embedding=np.random.randn(512).astype(np.float32).tolist(),
+                modality=Modality.MULTIMODAL,
             )
             return [SearchResult(
                 video_id=video_id or uuid4(),
@@ -359,12 +376,12 @@ class TestQAFlowPerformance:
             )]
         
         def mock_generate(prompt, images=None, context=None):
-            return {
-                'answer': 'Test answer',
-                'confidence': 0.85,
-                'tokens': 50,
-                'processing_time': 0.1
-            }
+            return LLMResponse(
+                answer="Test answer",
+                confidence=0.85,
+                tokens=50,
+                processing_time=0.1,
+            )
         
         mock_vector_db.search_similar.side_effect = mock_search
         mock_llm_service.generate_answer.side_effect = mock_generate
@@ -410,7 +427,7 @@ class TestQAFlowPerformance:
         import time
         
         video_id = uuid4()
-        question_embedding = np.random.randn(768).astype(np.float32)
+        question_embedding = np.random.randn(512).astype(np.float32)
         question_embedding = question_embedding / np.linalg.norm(question_embedding)
         
         start_time = time.time()

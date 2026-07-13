@@ -98,7 +98,8 @@ def process_video_task(self, video_id: str, video_path: str, priority: int = 5) 
     logger.info(f"Starting video processing task for video {video_id} with priority {priority}")
 
     def prog(p, stage, detail=""):
-        self.update_state(state="PROGRESS", meta={"progress": p, "stage": stage, "detail": detail})
+        if getattr(getattr(self, "request", None), "id", None):
+            self.update_state(state="PROGRESS", meta={"progress": p, "stage": stage, "detail": detail})
 
     db = SessionLocal()
     try:
@@ -195,7 +196,8 @@ def extract_features_task(self, video_id: str, video_path: str) -> Dict[str, Any
     logger.info(f"Starting feature extraction task for video {video_id}")
 
     def prog(p, stage, detail=""):
-        self.update_state(state="PROGRESS", meta={"progress": p, "stage": stage, "detail": detail})
+        if getattr(getattr(self, "request", None), "id", None):
+            self.update_state(state="PROGRESS", meta={"progress": p, "stage": stage, "detail": detail})
 
     db = SessionLocal()
     try:
@@ -210,11 +212,21 @@ def extract_features_task(self, video_id: str, video_path: str) -> Dict[str, Any
         sbert_model = settings.get("models.sentence_bert.model_name",
                                    "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
         device = os.environ.get("MODEL_DEVICE", settings.get("models.clip.device", "cpu"))
+        fusion_mode = settings.get("feature_fusion.mode", "aligned_gated")
+        fusion_checkpoint = os.environ.get("FUSION_CHECKPOINT") or settings.get(
+            "feature_fusion.checkpoint", None
+        )
         extractor = FeatureExtractor(
             clip_model_name=clip_model,
             whisper_model_name=whisper_model,
             sbert_model_name=sbert_model,
-            device=device
+            device=device,
+            text_embedding_space=settings.get("feature_fusion.text_embedding_space", "clip"),
+            fusion_mode=fusion_mode,
+            fusion_checkpoint=fusion_checkpoint,
+            temporal_radius_windows=settings.get(
+                "feature_fusion.temporal_radius_windows", 1
+            ),
         )
 
         prog(15, "提取视频帧")
@@ -229,7 +241,7 @@ def extract_features_task(self, video_id: str, video_path: str) -> Dict[str, Any
         audio_features = []
         try:
             audio_data = preprocessor.extract_audio(video_path, video.duration)
-            if audio_data and len(audio_data) > 0:
+            if audio_data and audio_data.audio_segments:
                 audio_features, _ = extractor.extract_audio_features(audio_data, UUID(video_id))
                 logger.info(f"Extracted {len(audio_features)} audio features")
         except Exception as ae:
@@ -386,7 +398,8 @@ def retranscribe_task(self, video_id: str) -> Dict[str, Any]:
     logger.info(f"Starting retranscribe task for video {video_id}")
 
     def prog(p, stage, detail=""):
-        self.update_state(state="PROGRESS", meta={"progress": p, "stage": stage, "detail": detail})
+        if getattr(getattr(self, "request", None), "id", None):
+            self.update_state(state="PROGRESS", meta={"progress": p, "stage": stage, "detail": detail})
 
     db = SessionLocal()
     try:
@@ -507,7 +520,8 @@ def chapter_split_task(self, video_id: str) -> Dict[str, Any]:
     logger.info(f"Starting chapter split task for video {video_id}")
 
     def prog(p, stage, detail=""):
-        self.update_state(state="PROGRESS", meta={"progress": p, "stage": stage, "detail": detail})
+        if getattr(getattr(self, "request", None), "id", None):
+            self.update_state(state="PROGRESS", meta={"progress": p, "stage": stage, "detail": detail})
 
     db = SessionLocal()
     try:

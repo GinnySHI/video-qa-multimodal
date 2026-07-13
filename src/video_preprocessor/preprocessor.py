@@ -571,25 +571,26 @@ class VideoPreprocessor:
             logger.info(f"检测到音频轨道，采样率: {sample_rate} Hz")
             
             # 步骤 2: 提取完整音频数据
-            # 使用FFmpeg将音频转换为WAV格式（PCM编码）
+            # 使用FFmpeg将音频转换为16kHz单声道WAV（Whisper要求格式）
+            TARGET_RATE = 16000
             try:
                 out, _ = (
                     ffmpeg
                     .input(video_path)
-                    .output('pipe:', format='wav', acodec='pcm_s16le', ar=sample_rate)
+                    .output('pipe:', format='wav', acodec='pcm_s16le', ar=TARGET_RATE, ac=1)
                     .run(capture_stdout=True, capture_stderr=True, quiet=True)
                 )
             except ffmpeg.Error as e:
                 error_msg = f"FFmpeg音频提取失败: {e.stderr.decode() if e.stderr else str(e)}"
                 logger.error(error_msg)
                 raise VideoDecodingError(error_msg)
-            
+
             # 步骤 3: 将音频分段
             audio_segments = []
-            
-            # 计算每段的字节数
-            # WAV格式: 采样率 * 通道数(2) * 位深度(2字节) * 时长
-            bytes_per_second = sample_rate * 2 * 2  # 假设立体声，16位
+
+            # 计算每段的字节数（单声道16位）
+            bytes_per_second = TARGET_RATE * 1 * 2  # mono, 16-bit
+            sample_rate = TARGET_RATE
             segment_bytes = int(bytes_per_second * segment_duration)
             
             # 跳过WAV文件头（44字节）
@@ -1096,13 +1097,13 @@ class VideoPreprocessor:
             sample_rate = int(audio_stream.get('sample_rate', 44100))
             logger.info(f"检测到音频轨道，采样率: {sample_rate} Hz")
 
-            # 步骤 2: 提取完整音频数据
-            # 使用FFmpeg将音频转换为WAV格式（PCM编码）
+            # 步骤 2: 提取完整音频数据（重采样为16kHz单声道，Whisper要求格式）
+            TARGET_RATE = 16000
             try:
                 out, _ = (
                     ffmpeg
                     .input(video_path)
-                    .output('pipe:', format='wav', acodec='pcm_s16le', ar=sample_rate)
+                    .output('pipe:', format='wav', acodec='pcm_s16le', ar=TARGET_RATE, ac=1)
                     .run(capture_stdout=True, capture_stderr=True, quiet=True)
                 )
             except ffmpeg.Error as e:
@@ -1112,10 +1113,10 @@ class VideoPreprocessor:
 
             # 步骤 3: 将音频分段
             audio_segments = []
+            sample_rate = TARGET_RATE
 
-            # 计算每段的字节数
-            # WAV格式: 采样率 * 通道数(2) * 位深度(2字节) * 时长
-            bytes_per_second = sample_rate * 2 * 2  # 假设立体声，16位
+            # 计算每段的字节数（单声道16位）
+            bytes_per_second = TARGET_RATE * 1 * 2  # mono, 16-bit
             segment_bytes = int(bytes_per_second * segment_duration)
 
             # 跳过WAV文件头（44字节）

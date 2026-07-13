@@ -12,7 +12,7 @@ from src.models.feature import Modality
 from src.models.preprocessing import AudioData, AudioSegment, Frame, Subtitle
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def feature_extractor():
     """创建特征提取器实例"""
     return FeatureExtractor()
@@ -199,7 +199,7 @@ class TestTextFeatureExtraction:
             assert feature.timestamp == sample_subtitles[i].start_time
             assert feature.modality == Modality.TEXT
             assert isinstance(feature.embedding, list)
-            assert len(feature.embedding) == 384  # all-MiniLM-L6-v2 输出384维
+            assert len(feature.embedding) == 512  # CLIP共享图文检索空间
     
     def test_text_features_normalized(self, feature_extractor, sample_subtitles):
         """测试文本特征是否进行了L2归一化 (需求 3.4)"""

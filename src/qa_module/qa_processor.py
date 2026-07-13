@@ -20,6 +20,7 @@ from src.database.models import VideoStatus
 from src.feature_extractor.extractor import FeatureExtractor
 from src.llm_service import ResilientLLMService, RetryConfig, create_llm_service
 from src.models.question import Answer, Question, VideoSegment
+from src.multimodal.reranker import QuestionIntent, TemporalCandidateReranker
 from src.vector_db.database import VectorDatabase
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,7 @@ class QuestionAnsweringModule:
         self.cache = cache
         self.enable_cache = enable_cache and cache is not None
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.temporal_reranker = TemporalCandidateReranker()
 
         # 加载CLIP模型用于问题编码（与视觉特征提取使用相同模型，保证语义空间一致）
         logger.info(f"Loading CLIP model for question encoding: {clip_model_name}")
@@ -216,6 +218,7 @@ class QuestionAnsweringModule:
         context_window: float = 2.0,
         segment_start: float | None = None,
         segment_end: float | None = None,
+        question: Optional[str] = None,
     ) -> List[VideoSegment]:
         """
         检索相关片段 (任务 8.3)
@@ -240,9 +243,11 @@ class QuestionAnsweringModule:
         except Exception as e:
             logger.warning(f"Failed to reload vector index: {e}")
 
-        # 从向量数据库检索相似片段
+        # 两阶段检索：先扩大候选池，再结合问题意图和时间邻域重排。
+        # question=None 保留旧API行为，便于兼容已有调用和测试。
+        search_k = max(top_k * 4, 20) if question else top_k
         search_results = self.vector_db.search_similar(
-            query_embedding=question_embedding, top_k=top_k, video_id=video_id
+            query_embedding=question_embedding, top_k=search_k, video_id=video_id
         )
 
         # 按时间段过滤（片段问答模式）
@@ -266,6 +271,14 @@ class QuestionAnsweringModule:
 
         video_duration = video.duration or float("inf")
 
+        if question:
+            search_results = self.temporal_reranker.rerank(
+                search_results,
+                question=question,
+                video_duration=video_duration,
+                top_k=top_k,
+            )
+
         # 构建视频片段
         segments = []
         for result in search_results:
@@ -286,13 +299,47 @@ class QuestionAnsweringModule:
                 video_id=video_id,
                 start_time=start_time,
                 end_time=end_time,
-                transcript=None,  # 将在后续步骤中填充
+                transcript=(
+                    (result.feature.metadata or {}).get("transcript")
+                    if result.feature is not None
+                    else None
+                ),
                 relevance_score=result.similarity,
             )
             segments.append(segment)
 
+        if question:
+            segments = self._merge_overlapping_segments(segments)
+            if self.temporal_reranker.classify_intent(question) is QuestionIntent.SEQUENCE:
+                segments.sort(key=lambda item: item.start_time)
+
         logger.info(f"Retrieved {len(segments)} relevant segments")
         return segments
+
+    @staticmethod
+    def _merge_overlapping_segments(segments: List[VideoSegment]) -> List[VideoSegment]:
+        """Merge duplicate temporal evidence before sending frames to the MLLM."""
+        if not segments:
+            return []
+        ordered = sorted(segments, key=lambda item: item.start_time)
+        merged = [ordered[0]]
+        for segment in ordered[1:]:
+            previous = merged[-1]
+            if segment.start_time <= previous.end_time:
+                transcript_parts = []
+                for value in (previous.transcript, segment.transcript):
+                    if value and value not in transcript_parts:
+                        transcript_parts.append(value)
+                merged[-1] = VideoSegment(
+                    video_id=previous.video_id,
+                    start_time=previous.start_time,
+                    end_time=max(previous.end_time, segment.end_time),
+                    transcript=" ".join(transcript_parts) or None,
+                    relevance_score=max(previous.relevance_score, segment.relevance_score),
+                )
+            else:
+                merged.append(segment)
+        return sorted(merged, key=lambda item: item.relevance_score, reverse=True)
 
     def construct_prompt(
         self, question: str, segments: List[VideoSegment], language: str = "zh"
@@ -530,6 +577,10 @@ class QuestionAnsweringModule:
 
         # 计算置信度（基于相关度分数）
         confidence = self._calculate_confidence(segments)
+        # 降级生成器只能利用字幕；没有文本证据时不能沿用高检索分数
+        # 伪装成高置信度答案。
+        if not any(segment.transcript for segment in segments):
+            confidence = min(confidence, 0.35)
 
         # 创建答案对象
         answer = Answer(
@@ -643,7 +694,11 @@ class QuestionAnsweringModule:
         # 步骤 3: 尝试从缓存获取答案 (Task 11.1 - 需求 19.1)
         # 片段问答不走缓存（时间段不同，缓存键无法区分）
         if self.enable_cache and segment_start is None and segment_end is None:
-            cached_answer = self.cache.get_answer(video_id, question)
+            try:
+                cached_answer = self.cache.get_answer(video_id, question)
+            except Exception as exc:
+                logger.warning("Cache read failed, continuing without cache: %s", exc)
+                cached_answer = None
             if cached_answer:
                 logger.info(f"Returning cached answer for video {video_id}")
                 # 从缓存数据重建Answer对象
@@ -668,10 +723,11 @@ class QuestionAnsweringModule:
             question_embedding=question_embedding,
             video_id=video_id,
             db_session=db_session,
-            top_k=50,  # 搜更多结果，再按 video_id 过滤
+            top_k=5,
             context_window=2.0,
             segment_start=segment_start,
             segment_end=segment_end,
+            question=question,
         )
 
         # 步骤 6: 生成答案

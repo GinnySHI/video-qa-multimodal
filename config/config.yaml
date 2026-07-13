@@ -27,12 +27,13 @@ database:
   port: ${DB_PORT:-5432}
   user: ${DB_USER:-postgres}
 feature_fusion:
-  default_weights:
-    audio: 0.3
-    text: 0.2
-    visual: 0.5
-  fusion_dim: 1024
+  # aligned_gated works without training; switch to learned only with a trained checkpoint.
+  mode: aligned_gated
+  checkpoint: null
+  text_embedding_space: clip
+  fusion_dim: 512
   time_window_seconds: 2.0
+  temporal_radius_windows: 1
 models:
   clip:
     device: cpu
@@ -78,7 +79,9 @@ security:
   algorithm: HS256
   allowed_origins:
   - http://localhost:3000
+  - http://localhost:5173
   - http://localhost:8000
+  - http://127.0.0.1:5173
   - http://127.0.0.1:8000
   enable_cors: true
   secret_key: ${SECRET_KEY}

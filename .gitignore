@@ -25,6 +25,7 @@ venv/
 env/
 ENV/
 .venv
+node_modules/
 
 # IDE
 .vscode/
@@ -53,6 +54,7 @@ logs/
 .coverage
 htmlcov/
 .tox/
+test_videos/
 
 # OS
 .DS_Store
@@ -74,6 +76,12 @@ tmp/
 # Generated reports
 html_report/
 markers/
+experiments/cache/
+experiments/results/
+experiments/experiments/
+experiments/music_avqa/debug*/
+experiments/**/seed*/
+experiments/music_avqa/independent_eval*.json
 
 # Large/generated files
 *.faiss
@@ -83,3 +91,9 @@ markers/
 *.zip
 uploads/
 static/uploads/
+checkpoints/
+clip_cache*
+demo_recording/raw/
+demo_recording/frames/
+demo_recording/check_*.jpg
+demo_recording/preview_*.jpg

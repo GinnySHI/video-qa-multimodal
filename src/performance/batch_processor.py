@@ -4,7 +4,7 @@
 """
 
 import logging
-from typing import List, Any, Callable, TypeVar
+from typing import Any, Callable, List, Optional, TypeVar
 import asyncio
 
 logger = logging.getLogger(__name__)
