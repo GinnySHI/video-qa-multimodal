@@ -59,7 +59,7 @@ class TestRateLimiterMiddleware:
         client = TestClient(app)
         
         # 发送请求
-        response = client.get("/health")
+        response = client.get("/api")
         
         # 应该成功
         assert response.status_code == 200

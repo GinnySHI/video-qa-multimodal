@@ -35,9 +35,9 @@ class TestAudioExtraction:
         
         # Mock音频数据（WAV格式：44字节头 + 音频数据）
         # 模拟10秒的音频数据
-        sample_rate = 44100
+        sample_rate = 16000  # FFmpeg output is normalized for Whisper
         duration = 10.0
-        bytes_per_second = sample_rate * 2 * 2  # 立体声，16位
+        bytes_per_second = sample_rate * 1 * 2  # 单声道，16位
         audio_data_size = int(bytes_per_second * duration)
         mock_audio_data = b'\x00' * 44 + b'\x01' * audio_data_size
         
@@ -55,7 +55,7 @@ class TestAudioExtraction:
             # 验证返回的AudioData对象
             assert audio_data is not None
             assert isinstance(audio_data, AudioData)
-            assert audio_data.sample_rate == 44100
+            assert audio_data.sample_rate == 16000
             assert len(audio_data.audio_segments) > 0
             
             # 验证音频分段（每2秒一段，10秒应该有5段）
@@ -103,9 +103,9 @@ class TestAudioExtraction:
         }
         
         # 模拟5秒的音频数据
-        sample_rate = 44100
+        sample_rate = 16000
         duration = 5.0
-        bytes_per_second = sample_rate * 2 * 2
+        bytes_per_second = sample_rate * 1 * 2
         audio_data_size = int(bytes_per_second * duration)
         mock_audio_data = b'\x00' * 44 + b'\x01' * audio_data_size
         
@@ -157,8 +157,8 @@ class TestAudioExtraction:
             with pytest.raises(VideoDecodingError, match="FFmpeg音频提取失败"):
                 preprocessor.extract_audio('test_video.mp4', duration=10.0)
     
-    def test_extract_audio_different_sample_rates(self):
-        """测试不同采样率的音频"""
+    def test_extract_audio_normalizes_different_sample_rates(self):
+        """不同输入采样率都应归一化为Whisper需要的16kHz单声道。"""
         preprocessor = VideoPreprocessor()
         
         for sample_rate in [16000, 22050, 44100, 48000]:
@@ -173,7 +173,7 @@ class TestAudioExtraction:
             }
             
             duration = 4.0
-            bytes_per_second = sample_rate * 2 * 2
+            bytes_per_second = 16000 * 1 * 2
             audio_data_size = int(bytes_per_second * duration)
             mock_audio_data = b'\x00' * 44 + b'\x01' * audio_data_size
             
@@ -186,7 +186,7 @@ class TestAudioExtraction:
                 
                 audio_data = preprocessor.extract_audio('test_video.mp4', duration=duration)
                 
-                assert audio_data.sample_rate == sample_rate
+                assert audio_data.sample_rate == 16000
 
 
 class TestSubtitleExtraction:

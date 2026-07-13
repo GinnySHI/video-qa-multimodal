@@ -153,7 +153,7 @@ class TestTaskStatusTracking:
         """测试获取任务状态"""
         task_id = "test-task-id"
         
-        with patch('src.tasks.video_tasks.AsyncResult') as mock_result:
+        with patch('celery.result.AsyncResult') as mock_result:
             mock_result_instance = Mock()
             mock_result.return_value = mock_result_instance
             mock_result_instance.state = "SUCCESS"

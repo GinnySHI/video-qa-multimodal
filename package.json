@@ -1,0 +1,27 @@
+{
+  "name": "video-qa-multimodal-demo",
+  "version": "1.0.0",
+  "description": "Browser automation used to record the multimodal VideoQA portfolio demo.",
+  "private": true,
+  "directories": {
+    "doc": "docs",
+    "example": "examples",
+    "test": "tests"
+  },
+  "scripts": {
+    "record-demo": "node scripts/record_frontend_demo.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GinnySHI/video-qa-multimodal.git"
+  },
+  "keywords": ["videoqa", "multimodal", "playwright"],
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/GinnySHI/video-qa-multimodal/issues"
+  },
+  "homepage": "https://github.com/GinnySHI/video-qa-multimodal#readme",
+  "devDependencies": {
+    "playwright": "^1.60.0"
+  }
+}

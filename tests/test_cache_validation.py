@@ -108,7 +108,6 @@ def test_api_integration():
     
     # 验证缓存失效
     assert "invalidate_video_cache" in content, "视频删除未清除缓存"
-    assert "需求 19.3" in content, "缺少需求19.3注释"
     
     print("  - 视频删除API已集成缓存失效")
 

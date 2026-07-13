@@ -5,17 +5,19 @@ Task 12集成测试: 并发处理和性能优化
 import pytest
 import asyncio
 import time
+from datetime import datetime
 from uuid import uuid4
 from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 from src.main import app
+from src.database.models import VideoStatus
 
 
 class TestTask12Integration:
     """Task 12集成测试"""
     
-    def test_async_video_upload_triggers_task(self):
+    def test_async_video_upload_triggers_task(self, tmp_path):
         """测试视频上传触发异步任务 (Task 12.1)"""
         client = TestClient(app)
         
@@ -23,7 +25,17 @@ class TestTask12Integration:
         video_content = b"fake video content"
         files = {"file": ("test_video.mp4", video_content, "video/mp4")}
         
-        with patch('src.api.videos.process_video_task.apply_async') as mock_task:
+        video = Mock(
+            id=uuid4(),
+            filename="test_video.mp4",
+            status=VideoStatus.UPLOADING,
+            upload_time=datetime.now(),
+        )
+        with patch('src.tasks.video_tasks.process_video_task.delay') as mock_task, patch(
+            'src.api.videos.VideoCRUD.create', return_value=video
+        ), patch('src.api.videos.VideoCRUD.update_status'), patch(
+            'src.api.videos.ensure_storage_directory', return_value=tmp_path
+        ):
             mock_task.return_value = Mock(id="test-task-id")
             
             # 上传视频

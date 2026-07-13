@@ -6,13 +6,13 @@ import logging
 import os
 import pickle
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 import faiss
 import numpy as np
 
-from src.models.feature import FeatureVector
+from src.models.feature import FeatureVector, Modality
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,7 @@ class SearchResult:
         video_id: UUID,
         timestamp: float,
         similarity: float,
-        feature: FeatureVector,
+        feature: Optional[FeatureVector],
     ):
         self.video_id = video_id
         self.timestamp = timestamp
@@ -89,8 +89,9 @@ class VectorDatabase:
             raise ValueError(f"Unsupported index type: {index_type}")
 
         # 元数据存储：映射FAISS索引ID到特征向量信息
-        # key: FAISS index ID, value: (video_id, timestamp, feature_id)
-        self.metadata: Dict[int, Tuple[UUID, float, UUID]] = {}
+        # v2 entry: (video_id, timestamp, feature_id, feature_payload).
+        # The first three fields remain compatible with old persisted indexes.
+        self.metadata: Dict[int, Tuple[Any, ...]] = {}
 
         # 视频到索引ID的映射，用于快速查询和删除
         # key: video_id, value: list of FAISS index IDs
@@ -180,6 +181,11 @@ class VectorDatabase:
                     video_id,
                     feature.timestamp,
                     feature.id,
+                    {
+                        "embedding": feature.embedding,
+                        "modality": feature.modality.value,
+                        "metadata": feature.metadata or {},
+                    },
                 )
                 video_indices.append(index_id)
 
@@ -256,7 +262,9 @@ class VectorDatabase:
                     continue
 
                 # 获取元数据
-                vid, timestamp, feature_id = self.metadata[index_id]
+                vid, timestamp, feature_id, payload = self._unpack_metadata(
+                    self.metadata[index_id]
+                )
 
                 # 如果指定了video_id，过滤结果
                 if video_id is not None and vid != video_id:
@@ -265,11 +273,24 @@ class VectorDatabase:
                 # 确保相似度在[0, 1]范围内
                 similarity = max(0.0, min(1.0, similarity))
 
+                feature = None
+                if payload and payload.get("embedding"):
+                    try:
+                        feature = FeatureVector(
+                            id=feature_id,
+                            video_id=vid,
+                            timestamp=timestamp,
+                            embedding=payload["embedding"],
+                            modality=Modality(payload.get("modality", "MULTIMODAL")),
+                            metadata=payload.get("metadata") or {},
+                        )
+                    except Exception as exc:
+                        logger.debug("Could not reconstruct feature payload: %s", exc)
                 result = SearchResult(
                     video_id=vid,
                     timestamp=timestamp,
                     similarity=similarity,
-                    feature=None,
+                    feature=feature,
                 )
                 results.append(result)
 
@@ -309,12 +330,14 @@ class VectorDatabase:
             features = []
             for index_id in index_ids:
                 if index_id in self.metadata:
-                    vid, timestamp, feature_id = self.metadata[index_id]
+                    vid, timestamp, feature_id, payload = self._unpack_metadata(
+                        self.metadata[index_id]
+                    )
 
                     # 从FAISS索引获取向量
                     # 注意：FAISS不直接支持按ID获取向量，需要重建或使用其他存储
                     # 这里我们返回元数据，实际向量可以从其他存储获取
-                    features.append((timestamp, []))  # 占位符
+                    features.append((timestamp, (payload or {}).get("embedding", [])))
 
             # 按时间戳排序
             if sort_by_timestamp:
@@ -465,9 +488,13 @@ class VectorDatabase:
                 if isinstance(entry, (list, tuple)) and len(entry) >= 2:
                     ts = float(entry[1])
                     if start_time <= ts <= end_time:
-                        # 扩展为包含 transcript 的字典格式
+                        # v2 payload把原始FeatureVector元数据保存在metadata键下。
                         if len(entry) >= 4 and isinstance(entry[3], dict):
-                            entry[3]["transcript"] = text
+                            payload = entry[3]
+                            if "embedding" in payload:
+                                payload.setdefault("metadata", {})["transcript"] = text
+                            else:  # 兼容早期4字段格式
+                                payload["transcript"] = text
                         else:
                             entry_list = list(entry)
                             while len(entry_list) < 4:
@@ -478,6 +505,14 @@ class VectorDatabase:
         except Exception as e:
             logger.error(f"update_transcript failed: {e}")
         return updated
+
+    @staticmethod
+    def _unpack_metadata(entry: Tuple[Any, ...]):
+        """Read both legacy 3-field and v2 4-field metadata entries."""
+        if len(entry) < 3:
+            raise ValueError("invalid vector metadata entry")
+        payload = entry[3] if len(entry) >= 4 and isinstance(entry[3], dict) else None
+        return entry[0], entry[1], entry[2], payload
 
     def get_stats(self) -> Dict:
         """

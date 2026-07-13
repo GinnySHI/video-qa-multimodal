@@ -9,7 +9,8 @@ from typing import Callable, Dict
 from collections import defaultdict
 from threading import Lock
 
-from fastapi import Request, Response, HTTPException, status
+from fastapi import Request, Response, status
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 
@@ -111,8 +112,7 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         Returns:
             HTTP响应
             
-        Raises:
-            HTTPException: 超过速率限制时抛出429错误
+        超过限制时直接返回带 ``Retry-After`` 的429 JSON响应。
         """
         # 获取客户端IP
         client_ip = request.client.host if request.client else "unknown"
@@ -125,26 +125,30 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         minute_limiter = self.minute_limiters[client_ip]
         if not minute_limiter.allow_request():
             logger.warning(f"Rate limit exceeded for IP {client_ip} (per minute)")
-            raise HTTPException(
+            detail = {
+                "error": "RATE_LIMIT_EXCEEDED",
+                "message": f"请求频率过高，请稍后重试（限制：{self.requests_per_minute}次/分钟）",
+                "retry_after": 60,
+            }
+            return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail={
-                    "error": "RATE_LIMIT_EXCEEDED",
-                    "message": f"请求频率过高，请稍后重试（限制：{self.requests_per_minute}次/分钟）",
-                    "retry_after": 60,
-                }
+                content={"detail": detail},
+                headers={"Retry-After": "60"},
             )
         
         # 检查小时级速率限制
         hour_limiter = self.hour_limiters[client_ip]
         if not hour_limiter.allow_request():
             logger.warning(f"Rate limit exceeded for IP {client_ip} (per hour)")
-            raise HTTPException(
+            detail = {
+                "error": "RATE_LIMIT_EXCEEDED",
+                "message": f"请求频率过高，请稍后重试（限制：{self.requests_per_hour}次/小时）",
+                "retry_after": 3600,
+            }
+            return JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail={
-                    "error": "RATE_LIMIT_EXCEEDED",
-                    "message": f"请求频率过高，请稍后重试（限制：{self.requests_per_hour}次/小时）",
-                    "retry_after": 3600,
-                }
+                content={"detail": detail},
+                headers={"Retry-After": "3600"},
             )
         
         # 处理请求

@@ -45,7 +45,7 @@ class TestTask12FileStructure:
     
     def test_completion_summary_exists(self):
         """测试完成总结文档存在"""
-        assert Path("TASK_12_COMPLETION_SUMMARY.md").exists()
+        assert Path("markdown/TASK_12_COMPLETION_SUMMARY.md").exists()
 
 
 class TestTask12CodeStructure:
@@ -169,7 +169,7 @@ class TestTask12Documentation:
     
     def test_completion_summary_content(self):
         """测试完成总结内容"""
-        with open("TASK_12_COMPLETION_SUMMARY.md", "r", encoding="utf-8") as f:
+        with open("markdown/TASK_12_COMPLETION_SUMMARY.md", "r", encoding="utf-8") as f:
             content = f.read()
             assert "Task 12" in content
             assert "Subtask 12.1" in content
